@@ -1,0 +1,108 @@
+RF-GU-01 Módulo de Gestión de Usuarios y Perfiles:
+ Gestiona registros, autenticación, recuperación de contraseña, 
+ preferencias alimentarias, notificaciones y roles de usuarios. 
+ RF-GU-01-1 El sistema debe permitir el registro de nuevos usuarios, 
+ diferenciando entre roles (estudiante, docente, administrativo, 
+ proveedor local, emprendimiento estudiantil). 
+ Datos Requeridos: Nombre completo, correo institucional, 
+ contraseña de 8 dígitos en la que se usarán números y letras, rol, 
+ nombre del emprendimiento, contacto. 
+ Restricciones: El sistema debe validar que el correo electrónico 
+ no esté registrado previamente para evitar duplicidad. 
+ RF-GU-01-2 El sistema debe permitir la autenticación segura de los
+ usuarios para acceder a la plataforma mediante la utilización 
+ de doble factor como 2FA. Datos Requeridos: Correo electrónico, 
+ contraseña. Restricciones: El sistema debe bloquear la cuenta 
+ temporalmente tras 5 intentos fallidos de inicio de sesión, 
+ este bloqueo durará 5 minutos hasta reiniciarse los intentos. 
+ RF-GU-01-3 El sistema debe permitir a los usuarios de la comunidad 
+ universitaria gestionar su perfil, incluyendo la configuración de 
+ preferencias alimenticias y filtros de dieta. 
+ Datos Requeridos: Preferencias de dieta, alergias, comidas favoritas.
+  Restricciones: Las preferencias deben guardarse y aplicarse 
+  automáticamente a las búsquedas y recomendaciones futuras, las 
+  cuales se podrán modificar por el usuario en cualquier momento si hay
+   algún cambio en su dieta o salud. RF-GU-01-4 El sistema debe poder 
+   recuperar la contraseña en caso de olvido por medio del correo 
+   registrado, por medio de un enlace enviado al correo para la 
+   autenticación del usuario Datos requeridos: correo asociado al 
+   perfil. Restricciones: el enlace debe vencerse al pasar 24 horas 
+   y el enlace debe ser válido una única vez por cada enlace. 
+   RF-GU-01-5 El sistema debe permitir a los administradores 
+   consultar y buscar usuarios registrados mediante diferentes 
+   criterios, como el nombre completo, correo electrónico o el rol 
+   asignado dentro de la plataforma (administrador, proveedor, cliente,
+    etc.). Datos requeridos: nombre del usuario, correo electrónico, 
+    rol, estado de la cuenta (activo/inactivo) y fecha de registro. 
+    Restricción: sólo los usuarios con permisos de administración 
+    podrán acceder a esta funcionalidad. Los criterios de búsqueda
+     deben ser válidos y mostrar resultados exactos o aproximados,
+      según el dato ingresado. RF-GU-01-6 El sistema debe permitir 
+      la desactivación o eliminación lógica de cuentas de usuario, 
+      manteniendo un registro histórico de su actividad dentro de la p
+      lataforma. Esta funcionalidad es responsabilidad del 
+      administrador del sistema. Datos requeridos: identificador
+       del usuario, motivo de la desactivación o eliminación 
+       (campo opcional de 100 caracteres), y fecha de la acción. 
+       Restricción: no se debe permitir la eliminación física de los 
+       registros. Las cuentas desactivadas no podrán iniciar sesión 
+       ni realizar operaciones, pero su historial debe permanecer 
+       disponible para auditorías y reportes. 
+       RF-GU-01-7 El sistema debe permitir a los usuarios 
+       visualizar sus sesiones activas en diferentes dispositivos o
+        navegadores, y cerrar manualmente aquellas que ya no estén en
+         uso o representen un riesgo de seguridad. 
+         Datos requeridos: identificador de sesión, dispositivo 
+         utilizado, ubicación aproximada, fecha y hora de inicio de
+          sesión, y opción para cerrar sesión de forma remota.
+           Restricción: sólo el usuario titular de la cuenta podrá
+            cerrar sus propias sesiones activas desde el panel de 
+            control. El sistema debe mantener un límite configurable
+             de sesiones simultáneas por usuario y generar alertas en 
+             caso de actividad sospechosa. RF-GU-01-8 El sistema debe 
+             permitir la asignación, modificación o revocación de roles
+              a los usuarios registrados, según las necesidades 
+              operativas y los niveles de autorización definidos. 
+              Esto incluye la posibilidad de que un usuario cambie
+               de rol, por ejemplo, de estudiante a proveedor, siempre
+                bajo validación y autorización previa. 
+                Datos requeridos: identificador del usuario,
+                 rol actual, nuevo rol a asignar, motivo del cambio
+                 (campo opcional de 100 caracteres) y responsable 
+                 que autoriza la acción. Restricción: sólo los 
+                 administradores del sistema podrán asignar,
+                  modificar o revocar roles. Cualquier cambio de rol 
+que implique un nivel superior de acceso 
+(como proveedor o administrador) debe ser validado por el sistema
+ mediante la verificación de requisitos (como documentación o permisos 
+ aprobados). RF-GU-01-9 El sistema debe mantener una bitácora de
+  auditoría que registre todas las modificaciones realizadas en los 
+  perfiles de usuario. Esto incluye qué usuario realizó el cambio, 
+  sobre qué perfil, qué dato fue modificado, el valor anterior, el
+   nuevo valor y la fecha y hora exacta de la acción. 
+   Datos requeridos: identificador del usuario modificado, 
+   identificador del usuario que realizó el cambio, campo modificado,
+    valor anterior, valor nuevo, fecha y hora de la modificación. 
+    Restricción: la bitácora debe ser inalterable y solo accesible por
+     usuarios con rol de auditor o administrador. Esta información debe
+      conservarse durante todo el ciclo de vida del sistema y debe 
+      estar disponible para consultas o generación de reportes en 
+      procesos de revisión. RF-GU-01-10 El sistema debe permitir la 
+      recuperación de cuentas bloqueadas por intentos fallidos de 
+      inicio de sesión, inactividad prolongada o vencimiento de
+       credenciales. También debe contemplar casos en los que el 
+       correo institucional del usuario ya no esté activo, como en 
+       el caso de egresados u otras situaciones especiales. 
+       Datos requeridos: identificador del usuario, motivo del 
+       bloqueo, método alternativo de verificación (correo personal 
+       registrado, número de teléfono o validación manual), y fecha
+        de la solicitud de recuperación. Restricción: si el correo
+         institucional está inactivo, el sistema debe permitir un 
+         procedimiento de verificación alternativo autorizado por 
+         un administrador o por el área responsable (por ejemplo, 
+         validación documental o entrevista). La reactivación sólo
+          podrá realizarse si se valida correctamente la identidad 
+          del usuario y se actualizan los medios de contacto válidos.
+           RF-MGP-01 Módulo de Gestión de proveedores: permite 
+           registrar, buscar, actualizar y dar de baja a los 
+           proveedores de alimentos dentro del sistema, asegurando el control de permisos, categorías y estados. RF-MGP-01-1 El sistema debe registrar nuevos proveedores de alimentos en el sistema, estos siendo también agregados a la base de datos. Datos requeridos: Nombre del proveedor(Campo de 20 caracteres ), número de contacto (de 8 números), número de permiso municipal, autorización del Ministerio de Salud, y permisos sanitarios. Restricción: El sistema debe validar que los campos ingresados son válidos y que los permisos adjuntados existen. RF-MGP-01-2 El sistema debe poder buscar proveedores ingresados en el sistema, por medio de su nombre, identificador y categoría. Datos requeridos: Nombre del proveedor (Campo de 20 caracteres), El identificador del proveedor y su categoría. Restricción: El sistema debe verificar que los campos ingresados son válidos y el identificador existe, al igual que su categoría. RF-MGP-01-3 El sistema debe permitir la actualización de los datos de un proveedor registrado, incluyendo la modificación de su nombre, identificador, categoría, renovación de permisos o el cambio de su estado (activo/inactivo). Datos requeridos: Nombre del proveedor (Campo de 20 caracteres), el identificador del proveedor, su categoría, estado actual y fecha de renovación de permisos (si aplica). Restricción: El sistema debe verificar que el identificador del proveedor existe, que los campos modificados son válidos y que la categoría seleccionada está registrada en el sistema. RF-MGP-01-4 El sistema debe permitir dar de baja a un proveedor, ya sea eliminando lógicamente del sistema (desactivación) o marcándolo como inactivo, conservando en todo momento su historial de actividad, transacciones o registros asociados. Datos requeridos: Identificador del proveedor, estado actual y motivo de baja (campo opcional de 100 caracteres). Restricción: El sistema debe verificar que el identificador del proveedor existe y que no tenga procesos activos pendientes. La operación no debe eliminar registros históricos vinculados al proveedor.

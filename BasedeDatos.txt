@@ -1,0 +1,422 @@
+-- ========================================
+-- Esquema para app: Usuarios, Proveedores,
+-- Menús / Platos, Pedidos, Rutas, Auditoría
+-- Motor: PostgreSQL
+-- ========================================
+
+BEGIN;
+
+-- ------------------------------------------------
+-- 1) Roles y permisos básicos
+-- ------------------------------------------------
+CREATE TABLE roles (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(50) NOT NULL UNIQUE, -- e.g. estudiante, docente, administrativo, proveedor, emprendimiento, admin, auditor
+  description TEXT
+);
+
+INSERT INTO roles (name, description)
+VALUES
+  ('estudiante','Usuario estudiante'),
+  ('docente','Usuario docente'),
+  ('administrativo','Personal administrativo'),
+  ('proveedor','Proveedor local / soda'),
+  ('emprendimiento','Emprendimiento estudiantil'),
+  ('admin','Administrador del sistema'),
+  ('auditor','Rol auditor');
+
+-- ------------------------------------------------
+-- 2) Usuarios (registro, login, bloqueo, soft-delete)
+-- ------------------------------------------------
+CREATE TABLE users (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  nombre_completo VARCHAR(200) NOT NULL,
+  correo_institucional VARCHAR(320) NOT NULL UNIQUE,
+  correo_personal VARCHAR(320),
+  hashed_password TEXT NOT NULL,
+  salt TEXT,
+  rol_id INT NOT NULL REFERENCES roles(id),
+  nombre_emprendimiento VARCHAR(150),
+  contacto_telefono VARCHAR(20),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE, -- soft-delete / desactivación
+  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  failed_login_attempts INT NOT NULL DEFAULT 0,
+  locked_until TIMESTAMP WITH TIME ZONE, -- bloqueo temporal tras intentos
+  two_fa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  two_fa_secret TEXT, -- si aplica (guardar seguro)
+  last_login_at TIMESTAMP WITH TIME ZONE,
+  -- constraints: password length/complexity not enforceable on hashed_password; enforce on app side.
+  CHECK (length(nombre_completo) > 1)
+);
+
+CREATE INDEX idx_users_correo ON users(correo_institucional);
+
+-- ------------------------------------------------
+-- 3) Historial de cambios de rol (RF-GU-01-8)
+-- ------------------------------------------------
+CREATE TABLE user_role_changes (
+  id BIGSERIAL PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id),
+  rol_anterior INT REFERENCES roles(id),
+  rol_nuevo INT REFERENCES roles(id),
+  motivo VARCHAR(100),
+  autorizado_por UUID REFERENCES users(id), -- responsable que autoriza
+  fecha TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+-- ------------------------------------------------
+-- 4) Preferencias / perfil alimentario (RF-GU-01-3)
+-- Uso JSONB para flexibilidad (alergias, dieta, favoritos)
+-- ------------------------------------------------
+CREATE TABLE user_profiles (
+  user_id UUID PRIMARY KEY REFERENCES users(id),
+  preferencias JSONB DEFAULT '{}'::jsonb,  -- e.g. {"dieta":"vegetariana","alergias":["maní"], "favoritos":[123,456]}
+  filtros_dieta JSONB DEFAULT '{}'::jsonb,
+  notificaciones JSONB DEFAULT '{}'::jsonb, -- preferencias de notificación
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+-- ------------------------------------------------
+-- 5) Recuperación de contraseña (RF-GU-01-4)
+-- (enlace único, expira 24h, uso único)
+-- ------------------------------------------------
+CREATE TABLE password_resets (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id),
+  token TEXT NOT NULL UNIQUE,
+  requested_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  used BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+-- helper: al crear, set expires_at = requested_at + interval '24 hours' (desde app o trigger)
+
+-- ------------------------------------------------
+-- 6) Sesiones activas (RF-GU-01-7)
+-- ------------------------------------------------
+CREATE TABLE user_sessions (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id),
+  device VARCHAR(200),
+  user_agent TEXT,
+  ip_address INET,
+  location_approx VARCHAR(200),
+  started_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  last_activity_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  closed_at TIMESTAMP WITH TIME ZONE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE INDEX idx_user_sessions_user ON user_sessions(user_id);
+
+-- ------------------------------------------------
+-- 7) Proveedores y permisos/permiso sanitarios (RF-MGP-* & RF-AE-01)
+-- ------------------------------------------------
+CREATE TABLE provider_categories (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(50) NOT NULL UNIQUE -- e.g. soda, restaurante, emprendimiento
+);
+
+CREATE TABLE providers (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  nombre VARCHAR(100) NOT NULL,
+  telefono VARCHAR(20),
+  municipio_permiso VARCHAR(100),
+  permiso_msp BOOLEAN DEFAULT FALSE, -- autorización Ministerio de Salud
+  permisos_sanitarios JSONB DEFAULT '[]'::jsonb,
+  categoria_id INT REFERENCES provider_categories(id),
+  direccion TEXT,
+  contacto VARCHAR(150),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+CREATE INDEX idx_providers_nombre ON providers(nombre);
+
+-- tabla para documentos / comprobantes de permisos (archivos/metadatos)
+CREATE TABLE provider_documents (
+  id BIGSERIAL PRIMARY KEY,
+  provider_id UUID NOT NULL REFERENCES providers(id),
+  tipo_documento VARCHAR(100),
+  referencia_archivo TEXT, -- ruta o id en storage
+  fecha_emision DATE,
+  fecha_vencimiento DATE,
+  uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+-- ------------------------------------------------
+-- 8) Acuerdos con proveedores (RF-AE-01-1)
+-- ------------------------------------------------
+CREATE TABLE provider_agreements (
+  id BIGSERIAL PRIMARY KEY,
+  provider_id UUID NOT NULL REFERENCES providers(id),
+  detalles JSONB, -- datos del acuerdo, preferencias de precio, vigencias
+  fecha_inicio DATE,
+  fecha_fin DATE,
+  prioridad_para_comunidad BOOLEAN DEFAULT TRUE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+-- ------------------------------------------------
+-- 9) Platos / alimentos y su inventario (RF-AE-01-4..8)
+-- ------------------------------------------------
+CREATE TABLE dishes (
+  id BIGSERIAL PRIMARY KEY,
+  provider_id UUID NOT NULL REFERENCES providers(id),
+  nombre VARCHAR(150) NOT NULL,
+  descripcion TEXT,
+  ingredientes TEXT,
+  tipo_alimento VARCHAR(30), -- desayuno, almuerzo, cena, merienda
+  precio NUMERIC(10,2) NOT NULL,
+  valor_nutricional JSONB NOT NULL, -- {"grasas":x,"proteinas":y,"calorias":z,"carbohidratos":w}
+  disponibilidad BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE INDEX idx_dishes_nombre ON dishes(nombre);
+CREATE INDEX idx_dishes_provider ON dishes(provider_id);
+
+-- Inventario por plato (cantidad disponible en tiempo real) (RF-AE-01-8)
+CREATE TABLE dish_inventory (
+  id BIGSERIAL PRIMARY KEY,
+  dish_id BIGINT NOT NULL REFERENCES dishes(id),
+  provider_id UUID NOT NULL REFERENCES providers(id),
+  cantidad INT NOT NULL DEFAULT 0,
+  last_updated TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+-- historial de cambios inventario
+CREATE TABLE dish_inventory_log (
+  id BIGSERIAL PRIMARY KEY,
+  dish_id BIGINT NOT NULL,
+  provider_id UUID NOT NULL,
+  cantidad_prev INT,
+  cantidad_nueva INT,
+  motivo VARCHAR(200),
+  changed_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  changed_by UUID REFERENCES users(id)
+);
+
+-- ------------------------------------------------
+-- 10) Menús semanales / programados (RF-AE-01-2)
+-- ------------------------------------------------
+CREATE TABLE menus (
+  id BIGSERIAL PRIMARY KEY,
+  titulo VARCHAR(200),
+  descripcion TEXT,
+  fecha_inicio DATE,
+  fecha_fin DATE,
+  vigencia BOOLEAN DEFAULT TRUE,
+  creado_por UUID REFERENCES users(id),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+CREATE TABLE menu_items (
+  id BIGSERIAL PRIMARY KEY,
+  menu_id BIGINT NOT NULL REFERENCES menus(id) ON DELETE CASCADE,
+  dish_id BIGINT NOT NULL REFERENCES dishes(id),
+  cantidad_disponible INT DEFAULT NULL, -- si necesario
+  dia DATE, -- si es específico por día
+  hora TIME,
+  tipo_alimento VARCHAR(30) -- duplicado de dish.tipo_alimento para búsqueda/filtrado
+);
+
+-- histórico de menús (al terminar su vigencia se mantiene)
+-- no hace falta tabla adicional; menus y menu_items se mantienen.
+
+-- ------------------------------------------------
+-- 11) Pedidos y items (RF-GP-01 & RF-GP-01-2)
+-- ------------------------------------------------
+CREATE TABLE orders (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id),
+  provider_id UUID NOT NULL REFERENCES providers(id),
+  estado VARCHAR(30) NOT NULL DEFAULT 'pendiente', -- pendiente, confirmado, en_preparacion, en_reparto, entregado, cancelado
+  total NUMERIC(12,2) NOT NULL,
+  punto_entrega VARCHAR(200), -- lugar dentro del campus
+  franja_horaria timestamptz, -- preferencia / horario de entrega
+  metodo_pago VARCHAR(50), -- Efectivo, tarjeta, sinpe, etc.
+  creado_en TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  actualizado_en TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+CREATE TABLE order_items (
+  id BIGSERIAL PRIMARY KEY,
+  order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  dish_id BIGINT NOT NULL REFERENCES dishes(id),
+  cantidad INT NOT NULL DEFAULT 1,
+  precio_unitario NUMERIC(10,2) NOT NULL,
+  subtotal NUMERIC(12,2) NOT NULL
+);
+
+-- Índices para búsquedas
+CREATE INDEX idx_orders_user ON orders(user_id);
+CREATE INDEX idx_orders_provider ON orders(provider_id);
+
+-- ------------------------------------------------
+-- 12) Entregas / Rutas / Optimización (RF-AE-01-3 & RF-GP-01)
+-- ------------------------------------------------
+CREATE TABLE delivery_routes (
+  id BIGSERIAL PRIMARY KEY,
+  fecha DATE NOT NULL,
+  vehiculo TEXT,
+  conductor VARCHAR(150),
+  capacidad INT,
+  estado VARCHAR(30) DEFAULT 'planificada', -- planificada, en_transito, completada
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+CREATE TABLE delivery_route_items (
+  id BIGSERIAL PRIMARY KEY,
+  route_id BIGINT NOT NULL REFERENCES delivery_routes(id) ON DELETE CASCADE,
+  order_id UUID NOT NULL REFERENCES orders(id),
+  pickup_location TEXT,
+  dropoff_location TEXT,
+  scheduled_time TIMESTAMP WITH TIME ZONE,
+  delivered_at TIMESTAMP WITH TIME ZONE
+);
+
+-- ------------------------------------------------
+-- 13) Auditoría inalterable (RF-GU-01-9)
+-- Generamos una tabla de audit y un trigger function genérico
+-- ------------------------------------------------
+CREATE TABLE audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  tabla VARCHAR(100) NOT NULL,
+  accion VARCHAR(10) NOT NULL, -- INSERT, UPDATE, DELETE
+  registro_id TEXT, -- id del registro modificado (string para flexibilidad)
+  usuario_id UUID, -- quien realizó la acción
+  campo_modificado VARCHAR(200),
+  valor_anterior TEXT,
+  valor_nuevo TEXT,
+  cuando TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  metadatos JSONB DEFAULT '{}'::jsonb
+);
+
+-- Trigger function genérica (captura cambios UPDATE y DELETE; INSERT opcional)
+CREATE OR REPLACE FUNCTION fn_audit_changes() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    -- Insertar un registro por cada campo cambiado (puede ajustarse)
+    PERFORM
+      jsonb_each_text(to_jsonb(NEW)) INTO STRICT;
+    -- Registrar una entrada general con OLD y NEW
+    INSERT INTO audit_log(tabla, accion, registro_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, metadatos)
+    VALUES (
+      TG_TABLE_NAME,
+      'UPDATE',
+      COALESCE(OLD::TEXT, NEW::TEXT),
+      NULL,
+      NULL,
+      row_to_json(OLD)::text,
+      row_to_json(NEW)::text,
+      jsonb_build_object('tg_relid', TG_RELID)
+    );
+    RETURN NEW;
+  ELSIF TG_OP = 'DELETE' THEN
+    INSERT INTO audit_log(tabla, accion, registro_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, metadatos)
+    VALUES (
+      TG_TABLE_NAME,
+      'DELETE',
+      OLD::TEXT,
+      NULL,
+      NULL,
+      row_to_json(OLD)::text,
+      NULL,
+      jsonb_build_object('tg_relid', TG_RELID)
+    );
+    RETURN OLD;
+  ELSIF TG_OP = 'INSERT' THEN
+    INSERT INTO audit_log(tabla, accion, registro_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, metadatos)
+    VALUES (
+      TG_TABLE_NAME,
+      'INSERT',
+      NEW::TEXT,
+      NULL,
+      NULL,
+      NULL,
+      row_to_json(NEW)::text,
+      jsonb_build_object('tg_relid', TG_RELID)
+    );
+    RETURN NEW;
+  END IF;
+END;
+$$;
+
+-- Añadir triggers (ejemplo en tablas sensibles)
+CREATE TRIGGER audit_users
+  AFTER INSERT OR UPDATE OR DELETE ON users
+  FOR EACH ROW EXECUTE FUNCTION fn_audit_changes();
+
+CREATE TRIGGER audit_providers
+  AFTER INSERT OR UPDATE OR DELETE ON providers
+  FOR EACH ROW EXECUTE FUNCTION fn_audit_changes();
+
+CREATE TRIGGER audit_dishes
+  AFTER INSERT OR UPDATE OR DELETE ON dishes
+  FOR EACH ROW EXECUTE FUNCTION fn_audit_changes();
+
+CREATE TRIGGER audit_orders
+  AFTER INSERT OR UPDATE OR DELETE ON orders
+  FOR EACH ROW EXECUTE FUNCTION fn_audit_changes();
+
+-- Nota: audit_log debe ser accesible solo por roles admin/auditor mediante políticas RBAC en DB o desde la app.
+
+-- ------------------------------------------------
+-- 14) Restricciones / Validaciones extra (ej. teléfono, longitudes)
+-- ------------------------------------------------
+ALTER TABLE providers
+  ADD CONSTRAINT chk_providers_nombre_len CHECK (char_length(nombre) <= 100),
+  ADD CONSTRAINT chk_telefono_digits CHECK (telefono IS NULL OR telefono ~ '^[0-9]{7,15}$');
+
+ALTER TABLE users
+  ADD CONSTRAINT chk_contacto_telefono CHECK (contacto_telefono IS NULL OR contacto_telefono ~ '^[0-9+-]{6,20}$');
+
+-- ------------------------------------------------
+-- 15) Vistas útiles y procedimientos simples
+-- - Vista para admin: búsqueda por nombre/correo/rol/estado (RF-GU-01-5)
+-- ------------------------------------------------
+CREATE VIEW admin_user_search AS
+SELECT u.id, u.nombre_completo, u.correo_institucional, r.name as rol, u.is_active, u.created_at
+FROM users u
+JOIN roles r ON u.rol_id = r.id;
+
+-- ------------------------------------------------
+-- 16) Ejemplos de funciones o procedimientos (bloqueo tras 5 intentos)
+-- (estas lógicas en general deben implementarse desde la capa app, pero damos ayuda)
+-- ------------------------------------------------
+-- Función para registrar intento fallido y bloquear si >=5
+CREATE OR REPLACE FUNCTION fn_register_failed_login(p_email VARCHAR) RETURNS VOID LANGUAGE plpgsql AS $$
+DECLARE
+  uid UUID;
+  attempts INT;
+BEGIN
+  SELECT id, failed_login_attempts INTO uid, attempts FROM users WHERE correo_institucional = p_email;
+  IF uid IS NULL THEN
+    RETURN;
+  END IF;
+  UPDATE users SET failed_login_attempts = failed_login_attempts + 1 WHERE id = uid;
+  SELECT failed_login_attempts INTO attempts FROM users WHERE id = uid;
+  IF attempts >= 5 THEN
+    UPDATE users SET locked_until = now() + interval '5 minutes', failed_login_attempts = 0 WHERE id = uid;
+  END IF;
+END;
+$$;
+
+-- Función para desbloquear manualmente (por admin)
+CREATE OR REPLACE FUNCTION fn_unlock_user(p_user_id UUID) RETURNS VOID LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE users SET locked_until = NULL, failed_login_attempts = 0 WHERE id = p_user_id;
+END;
+$$;
+
+-- ------------------------------------------------
+-- 17) Permisos / roles a nivel DB (nota)
+-- - Los accesos finos deben manejarse en la capa de la aplicación.
+-- ------------------------------------------------
+
+COMMIT;
